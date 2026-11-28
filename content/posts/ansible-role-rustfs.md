@@ -45,7 +45,7 @@ Supported targets are Ubuntu 22.04, 24.04 and 26.04, and RHEL 9 and 10 family di
 ## Quick start
 
 ```shell
-ansible-galaxy role install rosenpapazov.rustfs
+ansible-galaxy role install rosenpapazov.rustfs,v1.0.2
 ansible-galaxy collection install ansible.posix community.crypto community.general
 ```
 
@@ -352,7 +352,7 @@ tests/run.sh mnmd      # up -> converge -> verify -> idempotency -> check mode -
 |---|---|
 | `snsd`, `snsd-rhel`, `snsd-rhel10`, `snsd-resolute` (Ubuntu 26.04) | Single node, plain HTTP, full provisioning |
 | `snmd` | Four data directories on one node |
-| `mnmd`, `mnmd-rhel10`, `mnmd-resolute` | Four nodes, self-signed TLS, cluster formation |
+| `mnmd`, `mnmd-rhel10`, `mnmd-resolute` (Ubuntu 26.04) | Four nodes, self-signed TLS, cluster formation |
 | `mnmd-limit` | `--limit node2` leaves config byte-identical everywhere |
 | `xfs-device` | Real XFS on a loop device (needs rootful podman, otherwise `SKIP`) |
 
