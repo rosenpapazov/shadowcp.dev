@@ -16,7 +16,7 @@ tags = ["ansible", "rustfs", "s3", "object-storage", "minio", "systemd", "ansibl
 
 Three things pushed me here at the same time.
 
-**MinIO stopped being a safe default.** For years, "I need S3 on my own hardware" meant MinIO. Over 2025 the community edition was steadily cut back: the admin console lost most of its features, prebuilt binaries and images stopped coming, and the project went into maintenance mode. If you run object storage you plan to keep for years, that is reason enough to look elsewhere.
+**MinIO stopped being a safe default.** For years, "I need S3 on my own hardware" meant MinIO. Over 2025 the community edition was steadily cut back: in May the web console [lost most of its admin features](https://blocksandfiles.com/2025/06/19/minio-removes-management-features-from-basic-community-edition-object-storage-code/), in October prebuilt binaries and Docker images [stopped coming](https://linuxiac.com/minio-with-yet-another-controversial-move/) (source only from then on), and in December the project [went into maintenance mode](https://linuxiac.com/minio-ends-active-development/). If you run object storage you plan to keep for years, that is reason enough to look elsewhere.
 
 **I needed self-hosted S3 for real work.** That means repeatable installs, secrets that don't end up in Git, TLS between the nodes, and something a colleague can run without asking me.
 
