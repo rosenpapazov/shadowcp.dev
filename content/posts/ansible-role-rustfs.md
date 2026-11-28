@@ -3,7 +3,7 @@ title = "An Ansible Role for RustFS: Self-Hosted S3 from One Disk to an Erasure-
 slug = "ansible-role-rustfs"
 date = 2026-11-28T03:30:00+02:00
 draft = false
-description = "A walk through rosenpapazov.rustfs, an Ansible role that installs, hardens and provisions RustFS. --limit-safe cluster facts, vaulted secrets that never touch disk in plaintext, a controller-side CA, create-only users, policy diffing, and a rootless podman test harness."
+description = "A walk through rosenpapazov.rustfs, an Ansible role that installs, hardens and provisions RustFS. Cluster membership that survives --limit, vaulted secrets that never touch disk in plaintext, a controller-side CA, create-only credentials, policy diffing, and a rootless podman test harness."
 images = ["/img/image.jpg"]
 series = ["Ansible and Automation"]
 tags = ["ansible", "rustfs", "s3", "object-storage", "minio", "systemd", "ansible-vault", "tls", "podman", "molecule", "homelab"]
@@ -33,7 +33,7 @@ Hand-rolled install scripts don't survive the second cluster, so this became a r
 
 In one run, the role:
 
-1. Installs the `rustfs` server binary and the `rc` CLI from GitHub releases, either downloaded once on the controller and copied out, or downloaded on each host.
+1. Installs the `rustfs` server binary and the `rc` CLI from GitHub releases, either downloaded once on the controller and copied out, or downloaded on each host. Both track the latest release by default (`rustfs_version: "latest"`, `rustfs_rc_version: "latest"`); pin them with an exact version such as `rustfs_version: "1.0.7"`.
 2. Prepares the data disks. It formats block devices as XFS and mounts them by UUID, or uses directories that are already mounted.
 3. Creates the service user and renders `/etc/default/rustfs` and a hardened systemd unit.
 4. Generates the root credentials and the inter-node RPC secret, or takes yours, and stores them vaulted on the controller.
@@ -181,7 +181,17 @@ With `rustfs_tls_mode: self-signed`, the role builds a small PKI in `rustfs_cont
 
 The private keys are created with the `community.crypto` `*_pipe` modules, which return the key in memory instead of writing a file. The key then goes straight into `vault-encrypt.yml`. No plaintext private key is ever written on the controller.
 
-The catch is that the pipe modules regenerate on **every** call, so idempotency has to be built by hand. A planning step reads every existing certificate and decides what to reissue:
+The catch is that the pipe modules regenerate on **every** call, so idempotency has to be built by hand. The role first reads every existing certificate and asks whether it is still valid 30 days from now. That threshold is fixed in the task, not a variable:
+
+```yaml
+- name: "TLS self-signed | Read node certificate information"
+  community.crypto.x509_certificate_info:
+    path: "{{ rustfs_controller_tls_dir }}/{{ __rustfs_node_names[__rustfs_tls_host] }}.crt"
+    valid_at:
+      soon: "+30d"
+```
+
+A planning step then decides what to reissue:
 
 ```jinja
 {%- if (not k.stat.exists)
@@ -226,9 +236,8 @@ RustFS doesn't have an Ansible module, but it does have `rc`. Every provisioning
 
 Some of `rc`'s behaviours shaped the rules:
 
-- **Users and service accounts are create-only.** `rc admin user add` on an existing user silently **resets its password**, and secrets can't be read back. Updating users would mean breaking every application that uses them, so existing users and service accounts are never modified. Generated user secrets go through the same vaulted `set-passwords.yml` as the root credentials.
+- **Credentials are create-only; policy attachment is reconciled every run.** `rc admin user add` on an existing user silently **resets its password**, and secrets can't be read back. Changing them would break every application that uses them, so a user or service account is only ever created, never re-created. Generated user secrets go through the same vaulted `set-passwords.yml` as the root credentials. What *is* reconciled on existing users is their policies: when `policies` is set, the user's policy list is replaced as a whole, so the inventory is the source of truth. Group memberships are only ever added.
 - **Policies are diffed semantically.** `policy create` is an upsert, but rewriting on every run would break idempotency, and the server returns documents with its own key order. The role normalises both documents before comparing: single `Action`/`Resource` values become lists, those lists are sorted, and statements are compared as a set of key-sorted JSON strings. Reordering your YAML doesn't cause a write. Changing a permission does.
-- **A user's policy list is replaced as a whole**, so the inventory is the source of truth. Group memberships are only ever added.
 - **Service account policies are snapshots.** An optional `policy` is resolved to its document on the server and embedded when the account is created. Later changes to the named policy do not propagate.
 
 A typical provisioning block:
@@ -258,7 +267,7 @@ rustfs_service_accounts:
 
 Quota, versioning, anonymous access and tags are reconciled on every run. `object_lock` can only be set at bucket creation, because that is how S3 object lock works.
 
-One honest limitation: `rc` accepts a new user's secret only as a positional argument. It has no environment variable and no file option. While a user or service account is being created, the secret is briefly visible in the process list of the first node. `no_log` keeps it out of Ansible's output, but I'd rather say it here than have you find it.
+One honest limitation: `rc` accepts a new user's secret only as a positional argument. It has no environment variable and no file option, even though `rc admin user passwd` already has `--password-from-env` and `--password-file` (checked against `rc` 0.1.38). While a user or service account is being created, the secret is briefly visible in the process list of the first node. `no_log` keeps it out of Ansible's output, but I'd rather say it here than have you find it.
 
 ### Check mode that actually works
 
@@ -270,7 +279,7 @@ The role doesn't manage a load balancer. Everyone already has one: HAProxy, ngin
 
 ### Proxy headers: what RustFS 1.0.7 actually does
 
-What follows is from the RustFS 1.0.7 source ([`crates/trusted-proxies/src/simple.rs`](https://github.com/rustfs/rustfs/blob/1.0.7/crates/trusted-proxies/src/simple.rs)), not from the docs. Trusted-proxy handling is on by default (`RUSTFS_TRUSTED_PROXY_ENABLED=true`), and the default implementation is `simple`.
+This section describes RustFS 1.0.7, the current release as I write this. The role installs whatever is latest unless you pin `rustfs_version`, so check again if you run something newer. What follows is from the 1.0.7 source ([`crates/trusted-proxies/src/simple.rs`](https://github.com/rustfs/rustfs/blob/1.0.7/crates/trusted-proxies/src/simple.rs)), not from the docs. Trusted-proxy handling is on by default (`RUSTFS_TRUSTED_PROXY_ENABLED=true`), and the default implementation is `simple`.
 
 **Who is trusted.** In simple mode, a proxy is trusted because of where it is on the network, not because it is on a list. Any peer with a private, loopback or link-local address (RFC 1918, `127.0.0.0/8`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`) counts as a trusted proxy. From a public address, all proxy headers are ignored, and the client is the TCP peer. `RUSTFS_TRUSTED_PROXY_NETWORKS` (default `127.0.0.1,::1`) only applies to the `legacy` implementation.
 
@@ -283,6 +292,8 @@ What follows is from the RustFS 1.0.7 source ([`crates/trusted-proxies/src/simpl
 **Where the 400 comes from.** A request from a trusted (private) peer is rejected with HTTP 400 when it carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP` but no usable `X-Forwarded-For` value. So `Forwarded` on its own gets a 400, and so does nginx's common `proxy_set_header X-Real-IP $remote_addr` without `X-Forwarded-For`. If a valid `X-Forwarded-For` is also present, the request passes and the other headers are ignored. The safe rule is: **always send `X-Forwarded-For`, and treat everything else as decoration.**
 
 **Why it matters.** The resolved address is what RustFS logs and rate-limits on, and it is the value of `aws:SourceIp` in bucket and IAM policy conditions. If a policy has an IP allowlist, it is evaluated against `X-Forwarded-For`.
+
+> **⚠️ `aws:SourceIp` can be spoofed from your private network.** In simple mode, every private, loopback or link-local peer is a trusted proxy. Anything on the private network that can reach a node directly can send its own `X-Forwarded-For` and pick the "client IP" that IP-allowlist policies see. If you rely on `aws:SourceIp`, firewall the nodes so that only the load balancer can reach the S3 port, and the other nodes the RPC port. Or switch to `legacy` with an explicit `RUSTFS_TRUSTED_PROXY_NETWORKS` list (see below).
 
 HAProxy:
 
@@ -314,7 +325,7 @@ Keep `Host` as the client sent it. S3 signatures cover the host header, so rewri
 
 **The trade-offs of simple mode:**
 
-- **Spoofing from inside.** Anything on a private network that can reach a node directly can send its own `X-Forwarded-For` and choose its "client IP", including against `aws:SourceIp` conditions. If that matters, firewall the nodes so that only the load balancer, and the other nodes on the RPC port, can connect. This is the setting where `RUSTFS_TRUSTED_PROXY_IMPLEMENTATION=legacy` with an explicit `RUSTFS_TRUSTED_PROXY_NETWORKS` list is worth the extra configuration.
+- **Spoofing from inside**, covered in the warning above. This is where `RUSTFS_TRUSTED_PROXY_IMPLEMENTATION=legacy` with an explicit `RUSTFS_TRUSTED_PROXY_NETWORKS` list is worth the extra configuration.
 - **Turning it off** (`rustfs_env_extra: { RUSTFS_TRUSTED_PROXY_ENABLED: "false" }`) removes the 400 and the spoofing surface, but then every request appears to come from the load balancer. Logs, rate limits and `aws:SourceIp` all see the LB's address, and `X-Forwarded-Proto` is ignored too.
 - **RFC 7239** is only parsed by the `legacy` implementation, and only with `RUSTFS_TRUSTED_PROXY_ENABLE_RFC7239=true` (default `false`).
 
@@ -339,7 +350,7 @@ tests/run.sh mnmd      # up -> converge -> verify -> idempotency -> check mode -
 
 | Scenario | What it covers |
 |---|---|
-| `snsd`, `snsd-rhel`, `snsd-rhel10`, `snsd-resolute` | Single node, plain HTTP, full provisioning |
+| `snsd`, `snsd-rhel`, `snsd-rhel10`, `snsd-resolute` (Ubuntu 26.04) | Single node, plain HTTP, full provisioning |
 | `snmd` | Four data directories on one node |
 | `mnmd`, `mnmd-rhel10`, `mnmd-resolute` | Four nodes, self-signed TLS, cluster formation |
 | `mnmd-limit` | `--limit node2` leaves config byte-identical everywhere |
@@ -353,13 +364,13 @@ The images are minimal on purpose, with no `unzip`, no `xfsprogs` and no apt lis
 
 ## Wrapping up
 
-The role is at 1.0.1, MIT-licensed, and every variable is documented in `defaults/main.yml` and validated by `meta/argument_specs.yml`.
+The role is at 1.0.2, MIT-licensed, and every variable is documented in `defaults/main.yml` and validated by `meta/argument_specs.yml`.
 
 ```yaml
 # requirements.yml
 roles:
   - name: "rosenpapazov.rustfs"
-    version: "v1.0.1"
+    version: "v1.0.2"
 ```
 
 - **Galaxy:** [rosenpapazov.rustfs](https://galaxy.ansible.com/ui/standalone/roles/rosenpapazov/rustfs/)
