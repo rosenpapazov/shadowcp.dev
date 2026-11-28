@@ -267,7 +267,7 @@ rustfs_service_accounts:
 
 Quota, versioning, anonymous access and tags are reconciled on every run. `object_lock` can only be set at bucket creation, because that is how S3 object lock works.
 
-One honest limitation: `rc` accepts a new user's secret only as a positional argument. It has no environment variable and no file option, even though `rc admin user passwd` already has `--password-from-env` and `--password-file` (checked against `rc` 0.1.38). While a user or service account is being created, the secret is briefly visible in the process list of the first node. `no_log` keeps it out of Ansible's output, but I'd rather say it here than have you find it.
+One honest limitation: `rc` accepts a new user's secret only as a positional argument. It has no environment variable and no file option, even though `rc admin user passwd` already has `--password-from-env` and `--password-file` (checked against `rc` 0.1.38). While a user or service account is being created, the secret is briefly visible in the process list of the first node. `no_log` keeps it out of Ansible's output, but I'd rather say it here than have you find it. It is tracked upstream as [rustfs/cli#438](https://github.com/rustfs/cli/issues/438), and the role will switch to an env or file option once `rc` has one.
 
 ### Check mode that actually works
 
