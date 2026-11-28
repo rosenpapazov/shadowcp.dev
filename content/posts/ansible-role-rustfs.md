@@ -1,7 +1,7 @@
 +++
 title = "An Ansible Role for RustFS: Self-Hosted S3 from One Disk to an Erasure-Coded Cluster"
 slug = "ansible-role-rustfs"
-date = 2026-11-28T18:00:00+02:00
+date = 2026-11-28T03:30:00+02:00
 draft = false
 description = "A walk through rosenpapazov.rustfs, an Ansible role that installs, hardens and provisions RustFS. --limit-safe cluster facts, vaulted secrets that never touch disk in plaintext, a controller-side CA, create-only users, policy diffing, and a rootless podman test harness."
 images = ["/img/image.jpg"]
