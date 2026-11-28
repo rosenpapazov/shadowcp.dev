@@ -5,7 +5,12 @@ date = 2026-11-28T03:30:00+02:00
 draft = false
 description = "A walk through rosenpapazov.rustfs, an Ansible role that installs, hardens and provisions RustFS. --limit-safe cluster facts, vaulted secrets that never touch disk in plaintext, a controller-side CA, create-only users, policy diffing, and a rootless podman test harness."
 images = ["/img/image.jpg"]
+series = ["Ansible and Automation"]
 tags = ["ansible", "rustfs", "s3", "object-storage", "minio", "systemd", "ansible-vault", "tls", "podman", "molecule", "homelab"]
+
+[params]
+  seriesPart = 1
+  seriesTotalParts = 1
 +++
 
 *`rosenpapazov.rustfs` installs RustFS, an S3-compatible object store written in Rust, on Ubuntu and the RHEL family. It covers a single disk on one box up to multi-pool erasure-coded clusters with TLS, and it provisions buckets, policies, users and service accounts. This post covers how to use it and the design decisions behind it.*
@@ -362,3 +367,8 @@ roles:
 - **RustFS:** [github.com/rustfs/rustfs](https://github.com/rustfs/rustfs)
 
 If you're moving off MinIO, or just want S3 on your own disks without hand-maintaining it, give it a try. Issues and PRs are welcome, especially from anyone running it on hardware I don't have.
+
+---
+
+*Series: Ansible and Automation*
+- **Part 1: An Ansible Role for RustFS** (you are here)
