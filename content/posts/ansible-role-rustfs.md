@@ -263,7 +263,63 @@ One honest limitation: `rc` accepts a new user's secret only as a positional arg
 
 The role doesn't manage a load balancer. Everyone already has one: HAProxy, nginx, a cloud LB, or something on the router. Bundling one would mean maintaining three. Point yours at the nodes (S3 API on `rustfs_port`, console on `rustfs_console_port`, health check `GET /health/ready`), and add every client-facing name to `rustfs_tls_extra_sans` if the LB passes TLS through.
 
-One trap worth knowing: **RustFS 1.0.7 rejects any request carrying an RFC 7239 `Forwarded` header with HTTP 400**. It only understands `X-Forwarded-For`. In HAProxy, that means no `option forwarded`. Alternatively, set `rustfs_env_extra: { RUSTFS_TRUSTED_PROXY_ENABLED: "false" }` to turn off trusted-proxy handling entirely.
+### Proxy headers: what RustFS 1.0.7 actually does
+
+What follows is from the RustFS 1.0.7 source ([`crates/trusted-proxies/src/simple.rs`](https://github.com/rustfs/rustfs/blob/1.0.7/crates/trusted-proxies/src/simple.rs)), not from the docs. Trusted-proxy handling is on by default (`RUSTFS_TRUSTED_PROXY_ENABLED=true`), and the default implementation is `simple`.
+
+**Who is trusted.** In simple mode, a proxy is trusted because of where it is on the network, not because it is on a list. Any peer with a private, loopback or link-local address (RFC 1918, `127.0.0.0/8`, `169.254.0.0/16`, `::1`, `fc00::/7`, `fe80::/10`) counts as a trusted proxy. From a public address, all proxy headers are ignored, and the client is the TCP peer. `RUSTFS_TRUSTED_PROXY_NETWORKS` (default `127.0.0.1,::1`) only applies to the `legacy` implementation.
+
+**What is read from a trusted proxy:**
+
+- `X-Forwarded-For`, **rightmost** value only. Simple mode trusts exactly one hop, so the client is the address your load balancer saw. Behind two proxies, that is the first proxy.
+- `X-Forwarded-Proto` (only `http` or `https`) and `X-Forwarded-Host`, last value.
+- `Forwarded` (RFC 7239) and `X-Real-IP` are **never** used as a source of the client address.
+
+**Where the 400 comes from.** A request from a trusted (private) peer is rejected with HTTP 400 when it carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP` but no usable `X-Forwarded-For` value. So `Forwarded` on its own gets a 400, and so does nginx's common `proxy_set_header X-Real-IP $remote_addr` without `X-Forwarded-For`. If a valid `X-Forwarded-For` is also present, the request passes and the other headers are ignored. The safe rule is: **always send `X-Forwarded-For`, and treat everything else as decoration.**
+
+**Why it matters.** The resolved address is what RustFS logs and rate-limits on, and it is the value of `aws:SourceIp` in bucket and IAM policy conditions. If a policy has an IP allowlist, it is evaluated against `X-Forwarded-For`.
+
+HAProxy:
+
+```haproxy
+backend rustfs_s3
+    option forwardfor                      # X-Forwarded-For (appended)
+    http-request set-header X-Forwarded-Proto https if { ssl_fc }
+    option httpchk GET /health/ready
+    server rustfs1 192.0.2.11:9000 check
+    server rustfs2 192.0.2.12:9000 check
+    server rustfs3 192.0.2.13:9000 check
+    server rustfs4 192.0.2.14:9000 check
+```
+
+nginx:
+
+```nginx
+location / {
+    proxy_pass http://rustfs_s3;
+    proxy_set_header Host              $http_host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_request_buffering off;       # stream large uploads
+    client_max_body_size 0;
+}
+```
+
+Keep `Host` as the client sent it. S3 signatures cover the host header, so rewriting it breaks every signed request.
+
+**The trade-offs of simple mode:**
+
+- **Spoofing from inside.** Anything on a private network that can reach a node directly can send its own `X-Forwarded-For` and choose its "client IP", including against `aws:SourceIp` conditions. If that matters, firewall the nodes so that only the load balancer, and the other nodes on the RPC port, can connect. This is the setting where `RUSTFS_TRUSTED_PROXY_IMPLEMENTATION=legacy` with an explicit `RUSTFS_TRUSTED_PROXY_NETWORKS` list is worth the extra configuration.
+- **Turning it off** (`rustfs_env_extra: { RUSTFS_TRUSTED_PROXY_ENABLED: "false" }`) removes the 400 and the spoofing surface, but then every request appears to come from the load balancer. Logs, rate limits and `aws:SourceIp` all see the LB's address, and `X-Forwarded-Proto` is ignored too.
+- **RFC 7239** is only parsed by the `legacy` implementation, and only with `RUSTFS_TRUSTED_PROXY_ENABLE_RFC7239=true` (default `false`).
+
+The role passes any of these through `rustfs_env_extra`:
+
+```yaml
+rustfs_env_extra:
+  RUSTFS_TRUSTED_PROXY_IMPLEMENTATION: "legacy"
+  RUSTFS_TRUSTED_PROXY_NETWORKS: "192.0.2.5,192.0.2.6"   # your load balancers
+```
 
 ## Testing: rootless podman with real systemd
 
